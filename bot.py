@@ -465,7 +465,7 @@ async def check_dice(m: types.Message):
             if val == 6: is_win = True
         elif game == "football" and emoji == "🥅":
             if val in [3,4,5]: is_win = True
-                if is_win:
+        if is_win:
             username = f"@{m.from_user.username or m.from_user.id}"
             ch["winners"].append(f"{username} - {game} - {val} - {ch.get('gift')} ⭐")
             save(db)

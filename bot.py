@@ -441,11 +441,11 @@ async def adm_winners(m: types.Message):
 # --- O'YIN TEKSHIRISH ---
 @dp.message(F.dice)
 @dp.channel_post(F.dice)
+async def check_dice(m: types.Message):
     # Anonim bo'lsa - hisoblama
     if m.from_user and m.from_user.username == "GroupAnonymousBot":
         await m.answer("❌ Anonim bilan o'ynab bo'lmaydi!\nPastda Anonimni o'chirib, o'z noming bilan tashla!")
         return
-async def check_dice(m: types.Message):
     # Bir marta g'olib bo'lishi uchun - allaqachon g'olib bo'lganmi tekshiramiz
     found_win = False
     for ch in db.get("channels", []):

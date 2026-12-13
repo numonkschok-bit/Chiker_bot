@@ -440,6 +440,11 @@ async def adm_winners(m: types.Message):
 
 # --- O'YIN TEKSHIRISH ---
 @dp.message(F.dice)
+@dp.channel_post(F.dice)
+    # Anonim bo'lsa - hisoblama
+    if m.from_user and m.from_user.username == "GroupAnonymousBot":
+        await m.answer("❌ Anonim bilan o'ynab bo'lmaydi!\nPastda Anonimni o'chirib, o'z noming bilan tashla!")
+        return
 async def check_dice(m: types.Message):
     # Bir marta g'olib bo'lishi uchun - allaqachon g'olib bo'lganmi tekshiramiz
     found_win = False
@@ -460,20 +465,15 @@ async def check_dice(m: types.Message):
             if val == 6: is_win = True
         elif game == "football" and emoji == "🥅":
             if val in [3,4,5]: is_win = True
-        if is_win:
-    username = f"@{m.from_user.username or m.from_user.id}"
-    ch["winners"].append(f"{username} - {game} - {val} - {ch.get('gift')} ⭐")
-    save(db)
-
-    text = f"🏆 G'OLIB! {username}!\n\nKanal: {ch['channel']}\nO'yin: {game} - {val}\nSovrin: {ch.get('gift')} ⭐\n\nTabriklaymiz! 🎉"
-
-    # 1. KANALGA YOZISH - Asosiysi!
-    try:
-        await bot.send_message(ch["channel"], text)
-    except Exception as e:
-        print(f"Kanalga yozilmadi: {e}")
-
-    # 2. Guruhga ham yozish - O'yinchilar ko'rishi uchun
+                if is_win:
+            username = f"@{m.from_user.username or m.from_user.id}"
+            ch["winners"].append(f"{username} - {game} - {val} - {ch.get('gift')} ⭐")
+            save(db)
+            text = f"🏆 G'OLIB! {username}!\n\nKanal: {ch['channel']}\nO'yin: {game} - {val}\nSovrin: {ch.get('gift')} ⭐\n\nTabriklaymiz! 🎉"
+            try:
+                await bot.send_message(ch["channel"], text)
+            except Exception as e:
+                print(f"Kanalga yozilmadi: {e}")
             await m.answer(text)
             found_win = True
             break

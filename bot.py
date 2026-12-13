@@ -461,9 +461,20 @@ async def check_dice(m: types.Message):
         elif game == "football" and emoji == "🥅":
             if val in [3,4,5]: is_win = True
         if is_win:
-            ch["winners"].append(f"@{m.from_user.username or m.from_user.id} - {game} - {val} - {ch.get('gift')} ⭐")
-            save(db)
-            await m.answer(f"🏆 G'OLIB! @{m.from_user.username or m.from_user.id}!\nKanal: {ch['channel']}\nSovrin: {ch.get('gift')} ⭐")
+    username = f"@{m.from_user.username or m.from_user.id}"
+    ch["winners"].append(f"{username} - {game} - {val} - {ch.get('gift')} ⭐")
+    save(db)
+
+    text = f"🏆 G'OLIB! {username}!\n\nKanal: {ch['channel']}\nO'yin: {game} - {val}\nSovrin: {ch.get('gift')} ⭐\n\nTabriklaymiz! 🎉"
+
+    # 1. KANALGA YOZISH - Asosiysi!
+    try:
+        await bot.send_message(ch["channel"], text)
+    except Exception as e:
+        print(f"Kanalga yozilmadi: {e}")
+
+    # 2. Guruhga ham yozish - O'yinchilar ko'rishi uchun
+            await m.answer(text)
             found_win = True
             break
 

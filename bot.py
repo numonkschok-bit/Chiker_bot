@@ -4,66 +4,52 @@ from aiogram.filters import Command
 from aiogram.types import ReplyKeyboardMarkup, KeyboardButton
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiohttp import web
 
+# --- ENV ---
 TOKEN = os.getenv("BOT_TOKEN")
 ADMIN_ID = int(os.getenv("ADMIN_ID", "0"))
-PORT = int(os.getenv("PORT", "10000"))
+if not TOKEN:
+    print("XATO: BOT_TOKEN env da yo'q!")
+    exit()
 
 bot = Bot(TOKEN)
 dp = Dispatcher()
-
-# --- SAQLASH ABADIY! ---
-if os.path.exists("/data"):
-    DB_FILE = "/data/db.json"
-else:
-    DB_FILE = "db.json"
+DB_FILE = "/data/db.json" if os.path.exists("/data") else "db.json"
 
 def load():
     try:
         with open(DB_FILE) as f:
             d = json.load(f)
-            # Eski format bo'lsa - yangisiga o'tkazish
             if isinstance(d.get("channels"), dict):
                 new_list = []
                 for uid, ch in d["channels"].items():
                     ch["owner"] = uid
                     new_list.append(ch)
                 d["channels"] = new_list
-            if "active" not in d:
-                d["active"] = {}
-            if "global_mandatory" not in d:
-                d["global_mandatory"] = None
-            if "global_type" not in d:
-                d["global_type"] = None
+            if "active" not in d: d["active"] = {}
+            if "global_mandatory" not in d: d["global_mandatory"] = None
             return d
     except:
-        return {"channels": [], "active": {}, "global_mandatory": None, "global_type": None}
+        return {"channels": [], "active": {}, "global_mandatory": None}
 
 def save(d):
-    # /data papkani yaratish
-    try:
-        os.makedirs(os.path.dirname(DB_FILE) or ".", exist_ok=True)
+    try: os.makedirs(os.path.dirname(DB_FILE) or ".", exist_ok=True)
     except: pass
     with open(DB_FILE, "w") as f:
         json.dump(d, f, ensure_ascii=False)
 
 db = load()
 
-# --- YORDAMCHI FUNKSIYALAR ---
 def get_my_channels(uid):
-    uid = str(uid)
-    return [c for c in db["channels"] if str(c.get("owner")) == uid]
+    return [c for c in db["channels"] if str(c.get("owner")) == str(uid)]
 
 def get_active(uid):
-    uid = str(uid)
     my = get_my_channels(uid)
-    if not my:
-        return None
-    idx = db.get("active", {}).get(uid, 0)
+    if not my: return None
+    idx = db.get("active", {}).get(str(uid), 0)
     if idx >= len(my):
         idx = 0
-        db["active"][uid] = 0
+        db["active"][str(uid)] = 0
         save(db)
     return my[idx]
 
@@ -76,8 +62,9 @@ class States(StatesGroup):
     wait_mandatory = State()
     wait_global_mandatory = State()
     wait_broadcast = State()
+    wait_custom_gift = State()
 
-# --- KEYBOARD KNOPKALAR ---
+# --- KNOPKALAR ---
 def start_kb():
     return ReplyKeyboardMarkup(keyboard=[
         [KeyboardButton(text="➕ Kanalga Qo'shish")],
@@ -96,7 +83,7 @@ def games_kb():
     return ReplyKeyboardMarkup(keyboard=[
         [KeyboardButton(text="🎰 Slot"), KeyboardButton(text="🎲 Kubik")],
         [KeyboardButton(text="🎯 Darts"), KeyboardButton(text="🎳 Bowling")],
-        [KeyboardButton(text="🥅 Futbol")],
+        [KeyboardButton(text="🥅 Futbol"), KeyboardButton(text="🏀 Basketbol")],
         [KeyboardButton(text="⬅️ Orqaga")],
     ], resize_keyboard=True)
 
@@ -116,6 +103,7 @@ def dice_kb():
 
 def gift_kb():
     return ReplyKeyboardMarkup(keyboard=[
+        [KeyboardButton(text="✏️ Boshqa Stars...")],
         [KeyboardButton(text="15 ⭐"), KeyboardButton(text="25 ⭐")],
         [KeyboardButton(text="50 ⭐"), KeyboardButton(text="100 ⭐")],
         [KeyboardButton(text="⬅️ Orqaga")],
@@ -124,7 +112,9 @@ def gift_kb():
 def glavni_kb():
     return ReplyKeyboardMarkup(keyboard=[
         [KeyboardButton(text="📊 Statistika"), KeyboardButton(text="📋 Kanallar")],
-        [KeyboardButton(text="📌 Majburiy (Global)"), KeyboardButton(text="📢 Hammaga Xabar")],
+        [KeyboardButton(text="📌 Majburiy Hammaga"), KeyboardButton(text="📌 Majburiy Adminlarga")],
+        [KeyboardButton(text="📌 Majburiy Obunachilarga")],
+        [KeyboardButton(text="🗑️ Majburiylarni Ko'rish"), KeyboardButton(text="📢 Hammaga Xabar")],
         [KeyboardButton(text="🏆 Barcha G'oliblar"), KeyboardButton(text="⬅️ Orqaga")],
     ], resize_keyboard=True)
 
@@ -132,7 +122,7 @@ def my_channels_kb(uid):
     my = get_my_channels(uid)
     kb = []
     active = get_active(uid)
-    for i, c in enumerate(my):
+    for c in my:
         mark = "✅ " if c == active else ""
         kb.append([KeyboardButton(text=f"{mark}📺 {c['channel']}")])
     kb.append([KeyboardButton(text="⬅️ Orqaga")])
@@ -141,25 +131,27 @@ def my_channels_kb(uid):
 # --- /start ---
 @dp.message(Command("start"))
 async def start(m: types.Message):
-    # Global majburiy tekshirish
-    if db.get("global_mandatory"):
-        try:
-            ch = await bot.get_chat_member(db["global_mandatory"], m.from_user.id)
-            if ch.status in ["left", "kicked"]:
-                await m.answer(f"❌ Avval obuna bo'l!\n\nKanal: {db['global_mandatory']}")
-                return
-        except: pass
-    # Agar allaqachon kanali bo'lsa - admin menu
+    gm = db.get("global_mandatory")
+    if gm:
+        ch_name = gm["channel"] if isinstance(gm, dict) else gm
+        mode = gm.get("mode", "all") if isinstance(gm, dict) else "all"
+        is_admin = len(get_my_channels(m.from_user.id)) > 0
+        need_check = False
+        if mode == "all": need_check = True
+        elif mode == "admins" and is_admin: need_check = True
+        elif mode == "subs" and not is_admin: need_check = True
+        if need_check:
+            try:
+                member = await bot.get_chat_member(ch_name, m.from_user.id)
+                if member.status in ["left", "kicked"]:
+                    await m.answer(f"❌ Avval obuna bo'l!\n\nKanal: {ch_name}\n\nObuna bo'lib, /start ni qayta bos!")
+                    return
+            except: pass
     if get_my_channels(m.from_user.id):
         await m.answer("👋 Qaytib kelding, Admin!", reply_markup=admin_kb())
         return
     await m.answer(
-        "✨ Xush kelibsan! ✨\n\n"
-        "🎮 Bu - CHIKER BOT!\n\n"
-        "Bu yerda sen o'z kanalingda\nqiziqarli O'YINLAR tashkil qila olasan!\n\n"
-        "🎰 Slot • 🎲 Kubik • 🎯 Darts\n🎳 Bowling • 🥅 Futbol\n\n"
-        "🏆 G'oliblar - Stars Gift yutadi!\n📌 Odamlar kanalingga obuna bo'ladi!\n\n"
-        "Cheksiz kanal qo'sha olasan!",
+        "✨ Xush kelibsan! ✨\n\n🎮 Bu - CHIKER BOT!\n\nBu yerda sen o'z kanalingda qiziqarli O'YINLAR tashkil qila olasan!\n\n🎰 Slot • 🎲 Kubik • 🎯 Darts\n🎳 Bowling • 🥅 Futbol • 🏀 Basketbol\n\n🏆 G'oliblar - Stars Gift yutadi!\n📌 Odamlar kanalingga obuna bo'ladi!\n\nCheksiz kanal qo'sha olasan!",
         reply_markup=start_kb()
     )
 
@@ -171,12 +163,13 @@ async def how(m: types.Message):
         "🎲 Kubik - Admin tanlagan son tushsa G'olib!\n"
         "🎯 Darts - 6 = Markazga urgan G'olib!\n"
         "🎳 Bowling - 6 = Hamma kegani yiqitgan G'olib!\n"
-        "🥅 Futbol - 3,4,5 = Gol urgan G'olib!"
+        "🥅 Futbol - 3,4,5 = Gol urgan G'olib!\n"
+        "🏀 Basketbol - 4,5 = Savatga tushgan G'olib!"
     )
 
-# --- KANAL QO'SHISH - CHEKSIZ! ---
+# --- KANAL QO'SHISH ---
 @dp.message(F.text.in_(["➕ Kanalga Qo'shish", "➕ Yangi Kanal Qo'shish"]))
-async def add_channel(m: types.Message, state: FSMContext):
+async def add_channel(m: types.Message):
     await m.answer(
         "1. Botni kanalingga qo'sh\n2. Admin qil\n3. Keyin Kanal username ni yoz: @uning_kanali",
         reply_markup=ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text="✅ Qo'shdim")]], resize_keyboard=True)
@@ -191,16 +184,16 @@ async def added(m: types.Message, state: FSMContext):
 async def save_channel(m: types.Message, state: FSMContext):
     ch = m.text.strip()
     uid = str(m.from_user.id)
-    # Allaqachon bormi?
+    if not ch.startswith("@"):
+        await m.answer("❌ @ bilan yoz! Masalan: @mening_kanalim")
+        return
     for c in db["channels"]:
         if c["channel"].lower() == ch.lower() and str(c.get("owner")) == uid:
             await m.answer(f"Bu kanal allaqachon bor: {ch}", reply_markup=admin_kb())
             await state.clear()
             return
-    # YANGI KANAL - eskisini o'chirmaydi, qo'shadi!
     new_ch = {"owner": uid, "channel": ch, "mandatory": [], "game": None, "win": None, "gift": None, "winners": []}
     db["channels"].append(new_ch)
-    # Yangi kanalni aktiv qilamiz
     my = get_my_channels(uid)
     set_active(uid, len(my) - 1)
     save(db)
@@ -217,7 +210,6 @@ async def my_channels(m: types.Message):
 
 @dp.message(F.text.startswith("📺 "))
 async def select_channel(m: types.Message):
-    # "✅ 📺 @kanal" yoki "📺 @kanal"
     target = m.text.replace("✅ ", "").replace("📺 ", "").strip()
     my = get_my_channels(m.from_user.id)
     for i, c in enumerate(my):
@@ -225,7 +217,6 @@ async def select_channel(m: types.Message):
             set_active(m.from_user.id, i)
             await m.answer(f"✅ Tanlandi: {target}\nEndi shu kanal bilan ishlaysan!", reply_markup=admin_kb())
             return
-    # Agar o'z kanali emas - hech narsa qilma
 
 @dp.message(F.text == "▶️ O'yinni Boshlash")
 async def start_game(m: types.Message):
@@ -234,13 +225,13 @@ async def start_game(m: types.Message):
         return
     await m.answer(f"Aktiv kanal: {get_active(m.from_user.id)['channel']}\nQaysi o'yin?", reply_markup=games_kb())
 
-@dp.message(F.text.in_(["🎰 Slot", "🎲 Kubik", "🎯 Darts", "🎳 Bowling", "🥅 Futbol"]))
+@dp.message(F.text.in_(["🎰 Slot", "🎲 Kubik", "🎯 Darts", "🎳 Bowling", "🥅 Futbol", "🏀 Basketbol"]))
 async def choose_game(m: types.Message):
     ch = get_active(m.from_user.id)
     if not ch:
         await m.answer("Avval kanal qo'sh!", reply_markup=admin_kb())
         return
-    game_map = {"🎰 Slot": "slot", "🎲 Kubik": "dice", "🎯 Darts": "darts", "🎳 Bowling": "bowling", "🥅 Futbol": "football"}
+    game_map = {"🎰 Slot": "slot", "🎲 Kubik": "dice", "🎯 Darts": "darts", "🎳 Bowling": "bowling", "🥅 Futbol": "football", "🏀 Basketbol": "basketball"}
     game = game_map[m.text]
     ch["game"] = game
     save(db)
@@ -257,6 +248,9 @@ async def choose_game(m: types.Message):
     elif game == "football":
         ch["win"] = "3,4,5"; save(db)
         await m.answer("🥅 Futbol tanlandi!\nG'olib: 3,4,5 - Gol urgan!\n\nGift tanla:", reply_markup=gift_kb())
+    elif game == "basketball":
+        ch["win"] = "4,5"; save(db)
+        await m.answer("🏀 Basketbol tanlandi!\nG'olib: 4,5 - Savatga tushgan!\n\nGift tanla:", reply_markup=gift_kb())
 
 @dp.message(F.text.in_(["🎰 777", "🍇 Uzum", "🍋 Limon", "BAR BAR"]))
 async def set_slot_win(m: types.Message):
@@ -271,8 +265,7 @@ async def set_slot_win(m: types.Message):
 async def set_dice_win(m: types.Message):
     ch = get_active(m.from_user.id)
     if not ch or ch.get("game") != "dice": return
-    num = m.text[0]
-    ch["win"] = num
+    ch["win"] = m.text[0]
     save(db)
     await m.answer("Gift necha Stars bo'lsin?", reply_markup=gift_kb())
 
@@ -282,17 +275,50 @@ async def set_gift(m: types.Message):
     if not ch:
         await m.answer("Avval kanal qo'sh!", reply_markup=admin_kb())
         return
-    gift = m.text.split()[0]
-    ch["gift"] = gift
+    ch["gift"] = m.text.split()[0]
     save(db)
-    emoji_map = {"slot":"🎰","dice":"🎲","darts":"🎯","bowling":"🎳","football":"🥅"}
+    emoji_map = {"slot":"🎰","dice":"🎲","darts":"🎯","bowling":"🎳","football":"🥅","basketball":"🏀"}
+    em = emoji_map.get(ch["game"], "🎮")
+    text = f"✅ O'YIN BOSHLANDI!\nKanal: {ch['channel']}\nO'yin: {em} {ch['game']}\nYutuq: {ch['win']} tushsa G'OLIB!\nSovrin: {ch['gift']} ⭐\nHamma {em} tashlasin!"
+    await m.answer(text, reply_markup=admin_kb())
+    try:
+        await bot.send_message(ch["channel"], text)
+    except Exception as e:
+        await m.answer(f"Kanalga yuborilmadi: {e}\nBotni kanalga Admin qilganingni tekshir!")
+
+@dp.message(F.text == "✏️ Boshqa Stars...")
+async def custom_gift_ask(m: types.Message, state: FSMContext):
+    ch = get_active(m.from_user.id)
+    if not ch:
+        await m.answer("Avval kanal qo'sh!", reply_markup=admin_kb())
+        return
+    await m.answer("✏️ Necha Stars bo'lsin?\n\nFaqat son yoz! Masalan:\n1 - 1 ⭐\n2 - 2 ⭐\n7 - 7 ⭐\n1000 gacha yozsa bo'ladi!")
+    await state.set_state(States.wait_custom_gift)
+
+@dp.message(States.wait_custom_gift)
+async def custom_gift_save(m: types.Message, state: FSMContext):
+    ch = get_active(m.from_user.id)
+    if not ch:
+        await state.clear()
+        return
+    if not m.text.strip().isdigit():
+        await m.answer("❌ Faqat son yoz! Masalan: 1")
+        return
+    gift = int(m.text.strip())
+    if gift < 1 or gift > 1000:
+        await m.answer("❌ 1 dan 1000 gacha yoz!")
+        return
+    ch["gift"] = str(gift)
+    save(db)
+    await state.clear()
+    emoji_map = {"slot":"🎰","dice":"🎲","darts":"🎯","bowling":"🎳","football":"🥅","basketball":"🏀"}
     em = emoji_map.get(ch["game"], "🎮")
     text = f"✅ O'YIN BOSHLANDI!\nKanal: {ch['channel']}\nO'yin: {em} {ch['game']}\nYutuq: {ch['win']} tushsa G'OLIB!\nSovrin: {gift} ⭐\nHamma {em} tashlasin!"
     await m.answer(text, reply_markup=admin_kb())
     try:
         await bot.send_message(ch["channel"], text)
     except Exception as e:
-        await m.answer(f"Kanalga yuborilmadi: {e}\nBotni kanalga Admin qilganingni tekshir!")
+        await m.answer(f"Kanalga yuborilmadi: {e}")
 
 @dp.message(F.text == "⏹️ O'yinni Tugash")
 async def stop_game(m: types.Message):
@@ -313,7 +339,8 @@ async def save_mand(m: types.Message, state: FSMContext):
     ch = get_active(m.from_user.id)
     if not ch:
         await state.clear(); return
-    ch["mandatory"].append(m.text.strip())
+    if m.text.strip() not in ch["mandatory"]:
+        ch["mandatory"].append(m.text.strip())
     save(db)
     lst = "\n".join([f"{i+1}. {x}" for i,x in enumerate(ch["mandatory"])])
     await m.answer(f"✅ Qo'shildi!\nKanal: {ch['channel']}\nHozirgi majburiylar:\n{lst}", reply_markup=admin_kb())
@@ -361,14 +388,14 @@ async def status(m: types.Message):
     await m.answer(f"📊 HOLAT:\nAktiv Kanal: {ch.get('channel')}\nJami kanaling: {len(my)} ta\nO'yin: {ch.get('game')}\nYutuq: {ch.get('win')}\nSovrin: {ch.get('gift')} ⭐\nMajburiy:\n{mans}\nG'oliblar: {len(ch.get('winners', []))} ta")
 
 @dp.message(F.text == "⬅️ Orqaga")
-async def back(m: types.Message):
-    if m.from_user.id == ADMIN_ID and get_my_channels(m.from_user.id):
-        # Agar glavni admin bo'lsa - admin menyuga
-        await m.answer("Bosh menu", reply_markup=admin_kb())
+async def back(m: types.Message, state: FSMContext):
+    await state.clear()
+    if m.from_user.id == ADMIN_ID:
+        await m.answer("Bosh menu", reply_markup=glavni_kb())
     else:
         await m.answer("Bosh menu", reply_markup=admin_kb())
 
-# --- GLAVNI ADMIN - ENDI HAMMASI ISHLAYDI! ---
+# --- GLAVNI ADMIN ---
 @dp.message(Command("admin"))
 async def admin(m: types.Message):
     if m.from_user.id != ADMIN_ID:
@@ -381,7 +408,12 @@ async def adm_stat(m: types.Message):
     total_ch = len(db.get("channels", []))
     total_w = sum(len(c.get("winners", [])) for c in db.get("channels", []))
     total_owners = len(set(str(c.get("owner")) for c in db.get("channels", [])))
-    await m.answer(f"📊 STATISTIKA:\n📋 Kanallar: {total_ch} ta\n👥 Adminlar: {total_owners} ta\n🏆 G'oliblar: {total_w} ta\n📌 Global Majburiy: {db.get('global_mandatory') or 'Yo\'q'}", reply_markup=glavni_kb())
+    gm = db.get("global_mandatory")
+    gm_txt = "Yo'q"
+    if gm:
+        if isinstance(gm, dict): gm_txt = f"{gm.get('channel')} - {gm.get('mode')}"
+        else: gm_txt = str(gm)
+    await m.answer(f"📊 STATISTIKA:\n📋 Kanallar: {total_ch} ta\n👥 Adminlar: {total_owners} ta\n🏆 G'oliblar: {total_w} ta\n📌 Global Majburiy: {gm_txt}", reply_markup=glavni_kb())
 
 @dp.message(F.text == "📋 Kanallar")
 async def adm_channels(m: types.Message):
@@ -390,22 +422,73 @@ async def adm_channels(m: types.Message):
         await m.answer("Hali kanal yo'q!", reply_markup=glavni_kb()); return
     txt = "📋 BARCHA KANALLAR:\n\n"
     for i, c in enumerate(db["channels"], 1):
-        txt += f"{i}. {c['channel']} - O'yin: {c.get('game') or 'Yo\'q'} - G'olib: {len(c.get('winners', []))}\n"
+        mans = ", ".join(c.get("mandatory", [])) or "Yo'q"
+        txt += f"{i}. {c['channel']}\n   👤 Admin: {c.get('owner')}\n   🎮 O'yin: {c.get('game') or 'Yo\'q'}\n   🏆 G'olib: {len(c.get('winners', []))}\n   📌 Majburiy: {mans}\n\n"
     await m.answer(txt, reply_markup=glavni_kb())
 
-@dp.message(F.text == "📌 Majburiy (Global)")
-async def adm_mand(m: types.Message, state: FSMContext):
+@dp.message(F.text.in_(["📌 Majburiy Hammaga", "📌 Majburiy Adminlarga", "📌 Majburiy Obunachilarga"]))
+async def adm_mand_choose(m: types.Message, state: FSMContext):
     if m.from_user.id != ADMIN_ID: return
-    await m.answer("Global majburiy kanalni yoz: @...\nHammaga majburiy bo'ladi!")
+    mode_map = {"📌 Majburiy Hammaga": "all", "📌 Majburiy Adminlarga": "admins", "📌 Majburiy Obunachilarga": "subs"}
+    await state.update_data(mode=mode_map[m.text])
+    await m.answer("Majburiy kanalni yoz: @...")
     await state.set_state(States.wait_global_mandatory)
 
 @dp.message(States.wait_global_mandatory)
 async def save_gmand(m: types.Message, state: FSMContext):
-    db["global_mandatory"] = m.text.strip()
-    db["global_type"] = "global"
+    data = await state.get_data()
+    mode = data.get("mode", "all")
+    db["global_mandatory"] = {"channel": m.text.strip(), "mode": mode}
     save(db)
-    await m.answer(f"✅ Global majburiy qo'yildi!\nKanal: {m.text}", reply_markup=glavni_kb())
+    names = {"all": "HAMMAGA", "admins": "FAQAT ADMINLARGA", "subs": "FAQAT OBUNACHILARGA"}
+    await m.answer(f"✅ Qo'yildi!\nKanal: {m.text}\nTuri: {names[mode]}", reply_markup=glavni_kb())
     await state.clear()
+
+@dp.message(F.text == "🗑️ Majburiylarni Ko'rish")
+async def adm_all_mandatory(m: types.Message):
+    if m.from_user.id != ADMIN_ID: return
+    kb = []
+    txt = "📌 HAMMA MAJBURIYLAR:\n\n"
+    has = False
+    for c in db.get("channels", []):
+        for mand in c.get("mandatory", []):
+            mand_name = mand if isinstance(mand, str) else mand.get("channel")
+            txt += f"👤 Admin ID: {c.get('owner')}\n📺 Kanal: {c['channel']}\n📌 Majburiy: {mand_name}\n---\n"
+            kb.append([KeyboardButton(text=f"🗑️ {c['channel']} | {mand_name}")])
+            has = True
+    gm = db.get("global_mandatory")
+    if gm:
+        gm_ch = gm["channel"] if isinstance(gm, dict) else gm
+        gm_mode = gm.get("mode", "all") if isinstance(gm, dict) else "all"
+        txt += f"\n🌍 GLOBAL:\nKanal: {gm_ch}\nTuri: {gm_mode}\n"
+        kb.append([KeyboardButton(text=f"🗑️ GLOBAL | {gm_ch}")])
+        has = True
+    if not has:
+        await m.answer("Hech kim majburiy qo'ymagan!", reply_markup=glavni_kb())
+        return
+    kb.append([KeyboardButton(text="⬅️ Orqaga")])
+    await m.answer(txt, reply_markup=ReplyKeyboardMarkup(keyboard=kb, resize_keyboard=True))
+
+@dp.message(F.text.startswith("🗑️ "))
+async def adm_del_any(m: types.Message):
+    if m.from_user.id != ADMIN_ID: return
+    if "GLOBAL" in m.text:
+        db["global_mandatory"] = None
+        save(db)
+        await m.answer("✅ Global majburiy o'chirildi!", reply_markup=glavni_kb())
+        return
+    try:
+        parts = m.text.replace("🗑️ ", "").split(" | ")
+        kanal = parts[0].strip()
+        mand = parts[1].strip()
+        for c in db.get("channels", []):
+            if c["channel"] == kanal and mand in c.get("mandatory", []):
+                c["mandatory"].remove(mand)
+                save(db)
+                await m.answer(f"✅ O'chirildi!\n📺 Kanal: {kanal}\n📌 Majburiy: {mand}\n👤 Admin: {c.get('owner')}", reply_markup=glavni_kb())
+                return
+    except:
+        await m.answer("Xato!", reply_markup=glavni_kb())
 
 @dp.message(F.text == "📢 Hammaga Xabar")
 async def adm_broadcast_start(m: types.Message, state: FSMContext):
@@ -434,22 +517,20 @@ async def adm_winners(m: types.Message):
         for w in c.get("winners", []):
             txt += f"{c['channel']} - {w}\n"
             has = True
-    if not has:
-        txt = "Hali g'olib yo'q!"
+    if not has: txt = "Hali g'olib yo'q!"
     await m.answer(txt, reply_markup=glavni_kb())
 
 # --- O'YIN TEKSHIRISH ---
 @dp.message(F.dice)
 @dp.channel_post(F.dice)
 async def check_dice(m: types.Message):
-    # Anonim bo'lsa - hisoblama
-    if m.from_user and m.from_user.username == "GroupAnonymousBot":
-        await m.answer("❌ Anonim bilan o'ynab bo'lmaydi!\nPastda Anonimni o'chirib, o'z noming bilan tashla!")
+    if not m.from_user:
         return
-    # Bir marta g'olib bo'lishi uchun - allaqachon g'olib bo'lganmi tekshiramiz
-    found_win = False
+    if m.from_user.username == "GroupAnonymousBot":
+        await m.answer("❌ Anonim bilan o'ynab bo'lmaydi!")
+        return
     for ch in db.get("channels", []):
-        if not ch.get("game") or found_win: continue
+        if not ch.get("game"): continue
         emoji = m.dice.emoji
         val = m.dice.value
         game = ch["game"]
@@ -465,8 +546,15 @@ async def check_dice(m: types.Message):
             if val == 6: is_win = True
         elif game == "football" and emoji == "🥅":
             if val in [3,4,5]: is_win = True
+        elif game == "basketball" and emoji == "🏀":
+            if val in [4,5]: is_win = True
         if is_win:
             username = f"@{m.from_user.username or m.from_user.id}"
+            # 1 odam 1 marta yutadi!
+            already = any(username in w for w in ch.get("winners", []))
+            if already:
+                await m.answer(f"❌ {username} sen allaqachon yutgansan!")
+                return
             ch["winners"].append(f"{username} - {game} - {val} - {ch.get('gift')} ⭐")
             save(db)
             text = f"🏆 G'OLIB! {username}!\n\nKanal: {ch['channel']}\nO'yin: {game} - {val}\nSovrin: {ch.get('gift')} ⭐\n\nTabriklaymiz! 🎉"
@@ -475,20 +563,11 @@ async def check_dice(m: types.Message):
             except Exception as e:
                 print(f"Kanalga yozilmadi: {e}")
             await m.answer(text)
-            found_win = True
             break
 
-async def handle(request):
-    return web.Response(text="Bot ishlayapti! ✅")
-
+# --- POLLING ---
 async def main():
-    app = web.Application()
-    app.router.add_get("/", handle)
-    runner = web.AppRunner(app)
-    await runner.setup()
-    site = web.TCPSite(runner, "0.0.0.0", PORT)
-    await site.start()
-    print(f"Bot yoqildi! Baza: {DB_FILE} - Kanallar: {len(db.get('channels', []))} ta")
+    print(f"Bot yoqildi! Kanallar: {len(db.get('channels', []))} ta")
     await dp.start_polling(bot)
 
 if __name__ == "__main__":

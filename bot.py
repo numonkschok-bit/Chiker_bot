@@ -1,4 +1,5 @@
 import os, asyncio, json
+from aiohttp import web
 from aiogram import Bot, Dispatcher, F, types
 from aiogram.filters import Command
 from aiogram.types import ReplyKeyboardMarkup, KeyboardButton
@@ -565,10 +566,20 @@ async def check_dice(m: types.Message):
             await m.answer(text)
             break
 
-# --- POLLING ---
-async def main():
-    print(f"Bot yoqildi! Kanallar: {len(db.get('channels', []))} ta")
-    await dp.start_polling(bot)
+# --- POLLING + PORT ---
+async def handle(request):
+    return web.Response(text="Bot ishlayapti! ✅")
 
+async def main():
+    app = web.Application()
+    app.router.add_get("/", handle)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    port = int(os.getenv("PORT", "10000"))
+    site = web.TCPSite(runner, "0.0.0.0", port)
+    await site.start()
+    print(f"Bot yoqildi! Port: {port}")
+    await dp.start_polling(bot)
+    
 if __name__ == "__main__":
     asyncio.run(main())
